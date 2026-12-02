@@ -229,4 +229,3 @@ If you're using Python 3.6 or 3.7, you'll need to upgrade Python to 3.8 or later
 ## Acknowledgments
 
 All improvements maintain backward compatibility while modernizing the package for current Python best practices.
-

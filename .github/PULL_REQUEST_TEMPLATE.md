@@ -65,4 +65,3 @@ make type
 - [ ] CHANGELOG.md updated
 - [ ] Docstrings updated
 - [ ] Type hints updated
-
