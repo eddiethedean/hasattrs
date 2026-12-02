@@ -1,72 +1,60 @@
-.PHONY: help install install-dev test test-all lint format type clean build publish docs pre-commit
+UV ?= uv
+RUN = $(UV) run --locked
+PYTHON_VERSIONS ?= 3.11 3.12 3.13 3.14 3.15
+DIST_PYTHONS ?= 3.11 3.15
 
-help:  ## Show this help message
-	@echo 'Usage: make [target]'
-	@echo ''
-	@echo 'Available targets:'
-	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}'
+.PHONY: help install install-dev test test-all lint format type check build verify-dist pre-commit-install pre-commit clean
 
-install:  ## Install package in editable mode
-	pip install -e .
+help: ## Show available commands
+	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-install-dev:  ## Install package with development dependencies
-	pip install -e ".[dev]"
+install: ## Install the package in an editable environment
+	$(UV) sync --locked --no-dev
 
-test:  ## Run tests with pytest
-	pytest tests/ -v --cov=hasattrs --cov-report=term-missing --cov-report=html
+install-dev: ## Sync the locked development environment
+	$(UV) sync --locked
 
-test-all:  ## Run tests across all Python versions with tox
-	tox
+test: ## Run pytest with coverage
+	$(RUN) pytest
 
-lint:  ## Run all linters (ruff, black check, isort check)
-	ruff check hasattrs/ tests/
-	black --check hasattrs/ tests/
-	isort --check-only hasattrs/ tests/
+test-all: ## Run pytest on all supported Python versions
+	@set -e; for version in $(PYTHON_VERSIONS); do \
+		$(RUN) --python "$$version" pytest; \
+	done
 
-format:  ## Format code with black, isort, and ruff
-	ruff check --fix hasattrs/ tests/
-	black hasattrs/ tests/
-	isort hasattrs/ tests/
+lint: ## Check lint, imports, and formatting
+	$(RUN) ruff check .
+	$(RUN) ruff format --check .
 
-type:  ## Run type checker (mypy)
-	mypy hasattrs/ --strict
+format: ## Fix lint issues and format Python files
+	$(RUN) ruff check --fix .
+	$(RUN) ruff format .
 
-clean:  ## Remove build artifacts, cache files, and coverage reports
-	rm -rf build/
-	rm -rf dist/
-	rm -rf *.egg-info
-	rm -rf .pytest_cache
-	rm -rf .mypy_cache
-	rm -rf .ruff_cache
-	rm -rf .tox
-	rm -rf htmlcov/
-	rm -rf .coverage
-	find . -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
-	find . -type f -name '*.pyc' -delete
-	find . -type f -name '*.pyo' -delete
+type: ## Type-check the package with mypy
+	$(RUN) mypy
 
-build:  ## Build distribution packages
-	python -m pip install --upgrade build
-	python -m build
+check: lint type test ## Run all development checks
 
-publish:  ## Publish to PyPI (requires credentials)
-	python -m pip install --upgrade twine
-	python -m twine upload dist/*
+build: ## Build the wheel and source distribution
+	$(UV) build --no-sources
 
-publish-test:  ## Publish to TestPyPI
-	python -m pip install --upgrade twine
-	python -m twine upload --repository testpypi dist/*
+verify-dist: ## Verify and smoke-test the built distributions
+	$(RUN) twine check --strict dist/*.whl dist/*.tar.gz
+	@set -eu; smoke_dir=$$(mktemp -d); \
+	trap 'rm -rf "$$smoke_dir"' EXIT; \
+	for version in $(DIST_PYTHONS); do \
+		for distribution in dist/*.whl dist/*.tar.gz; do \
+			$(UV) venv --clear --python "$$version" "$$smoke_dir/venv"; \
+			$(UV) pip install --python "$$smoke_dir/venv/bin/python" "$$distribution"; \
+			"$$smoke_dir/venv/bin/python" -I tests/smoke_distribution.py "$${HASATTRS_RELEASE_TAG:-}"; \
+		done; \
+	done
 
-docs:  ## Build documentation
-	@echo "Documentation build would go here"
-	@echo "Run 'cd docs && make html' if Sphinx docs are set up"
+pre-commit-install: ## Install the Git pre-commit hooks
+	$(RUN) pre-commit install
 
-pre-commit-install:  ## Install pre-commit hooks
-	pre-commit install
+pre-commit: ## Run pre-commit checks on tracked files
+	$(RUN) pre-commit run --all-files
 
-pre-commit:  ## Run pre-commit hooks on all files
-	pre-commit run --all-files
-
-check: lint type test  ## Run all checks (lint, type, test)
-	@echo "✓ All checks passed!"
-
+clean: ## Remove generated build and coverage files
+	rm -rf build dist *.egg-info .coverage htmlcov coverage.xml

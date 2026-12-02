@@ -1,208 +1,204 @@
-# HasAttrs
+# hasattrs
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Python 3.8+](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/downloads/)
-[![Tests](https://github.com/eddiethedean/hasattrs/workflows/Tests/badge.svg)](https://github.com/eddiethedean/hasattrs/actions/workflows/tests.yml)
-[![Lint](https://github.com/eddiethedean/hasattrs/workflows/Lint/badge.svg)](https://github.com/eddiethedean/hasattrs/actions/workflows/lint.yml)
-[![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
-[![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
+[![PyPI version](https://img.shields.io/pypi/v/hasattrs)](https://pypi.org/project/hasattrs/)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](https://www.python.org/downloads/)
+[![Tests](https://github.com/eddiethedean/hasattrs/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/eddiethedean/hasattrs/actions/workflows/tests.yml)
+[![MIT license](https://img.shields.io/badge/license-MIT-green)](https://github.com/eddiethedean/hasattrs/blob/main/LICENSE.md)
 
-A pure Python package to check if objects have the same attributes as collections.abc types.
+**Validate plugins and adapters when your application loads them.** Define the attributes and calls your application depends on, then get a report that pinpoints missing members, incompatible signatures, and unavailable optional features.
 
-## Description
+Version 0.2.0 adds reusable runtime contracts, including call-shape checks and requirements derived from `typing.Protocol`.
 
-Use HasAttrs to check if objects have the same attributes as the abstract base classes in `collections.abc` and `typing`, such as `Mapping`, `MutableSequence`, and more. This is useful for duck-typing validation without using `isinstance()` checks.
+[Quickstart](#quickstart) · [Plugin example](#validate-a-storage-plugin) · [Protocols](#reuse-a-typing-protocol) · [API reference](#api-reference) · [Migration](#upgrade-from-01x)
 
-HasAttrs has no dependencies outside the Python standard library and is fully typed (PEP 561 compatible).
+## Install
 
-## Installation
+Install from PyPI with Python 3.11 or newer.
 
-```bash
-pip install hasattrs
+```sh
+python -m pip install hasattrs
 ```
 
-## Requirements
+## Quickstart
 
-* Python >= 3.8
+Your application needs a callable `read` and expects to call `write(key, value, overwrite=True)`. One `check()` reports both problems with this adapter.
 
-## Usage
+```python
+from hasattrs import Call, check
 
-### Basic Example
+
+class LegacyStorage:
+    read = None
+
+    def write(self, key: str, value: bytes) -> None:
+        pass
+
+
+report = check(
+    LegacyStorage(),
+    methods=("read",),
+    calls=(Call("write", positional=2, keywords=("overwrite",)),),
+)
+assert not report.ok
+
+for issue in report.issues:
+    print(issue.code, issue.member)
+```
+
+```text
+not_callable read
+incompatible_signature write
+```
+
+Use `check()` when you want to inspect or log the report. Use `require()` when a failed required check should stop the plugin from loading. It raises `ValidationError` with a readable message and the complete report on `error.report`.
+
+| What your app needs | What to declare |
+| --- | --- |
+| An attribute is present, even if its value is `None` | `attrs=("name",)` |
+| A member is callable | `methods=("read",)` |
+| A member accepts a specific call | `calls=(Call("write", positional=2, keywords=("overwrite",)),)` |
+| A group of checks can enable an optional feature | `capabilities={"batch": Requirements(methods=("read_many",))}` |
+
+## Validate a storage plugin
+
+Declare the storage contract once. Validate it when an adapter is loaded, and use the capability report to choose between a batch read and individual reads.
+
+```python
+from hasattrs import Call, Requirements, require
+
+STORAGE = Requirements(
+    calls=(
+        Call("read", positional=1),
+        Call("write", positional=2, keywords=("overwrite",)),
+    ),
+)
+OPTIONAL = {"batch": Requirements(calls=(Call("read_many", positional=1),))}
+
+
+class MemoryStorage:
+    def __init__(self) -> None:
+        self.data: dict[str, bytes] = {}
+
+    def read(self, key: str) -> bytes:
+        return self.data[key]
+
+    def write(self, key: str, value: bytes, *, overwrite: bool = False) -> None:
+        if overwrite:
+            self.data[key] = value
+        else:
+            self.data.setdefault(key, value)
+
+
+plugin = MemoryStorage()
+report = require(plugin, STORAGE, capabilities=OPTIONAL)
+plugin.write("greeting", b"hello", overwrite=True)
+keys = ("greeting",)
+
+if report.capabilities["batch"].ok:
+    read_many = getattr(plugin, "read_many")
+    values = read_many(keys)
+else:
+    values = [plugin.read(key) for key in keys]
+
+assert values == [b"hello"]
+```
+
+Here the required checks pass and `report.capabilities["batch"].ok` is `False`. Its `.issues` explains why the batch path is unavailable. Save the example as `storage.py` to reuse the same contract in a pytest test.
+
+```python
+from hasattrs import require
+from storage import STORAGE, MemoryStorage
+
+
+def test_storage_contract() -> None:
+    require(MemoryStorage(), STORAGE)
+```
+
+## Reuse a typing protocol
+
+`Requirements.from_protocol()` collects declared and inherited member names from a `typing.Protocol`. Add `methods` or `calls` for the members that must be callable or accept a specific call shape. Both ordinary protocols and protocols decorated with `@runtime_checkable` work here.
+
+```python
+from typing import Protocol
+
+from hasattrs import Call, IssueCode, Requirements, check
+
+
+class Readable(Protocol):
+    def read(self, key: str) -> bytes: ...
+
+
+class NamedStorage(Readable, Protocol):
+    name: str
+
+
+class Snapshot:
+    def read(self, key: str) -> bytes:
+        return b"snapshot"
+
+
+contract = Requirements.from_protocol(NamedStorage, calls=(Call("read", positional=1),))
+(issue,) = check(Snapshot(), contract).issues
+assert (issue.code, issue.member) == (IssueCode.MISSING_ATTRIBUTE, "name")
+```
+
+## API reference
+
+| API | Behavior |
+| --- | --- |
+| `Requirements(attrs=..., methods=..., calls=...)` | Stores a reusable interface definition. A single name or an iterable of names works for `attrs` and `methods`. |
+| `Call(name, *, positional=0, keywords=())` | Describes one call using its positional argument count and keyword names. Supply multiple `Call` instances to check multiple shapes for a member. |
+| `check(obj, requirements=None, *, attrs=..., methods=..., calls=..., capabilities=...)` | Returns a `Report`. Inline requirements extend any supplied `Requirements`. |
+| `require(obj, ...)` | Returns the report when required checks pass. Otherwise, raises `ValidationError` with all required failures. |
+| `Report` | `.ok` and `.issues` describe the required checks. `.capabilities` maps each optional group to its own `CapabilityReport` with `.ok` and `.issues`. |
+| `Issue` | `.code`, `.member`, and `.message` describe the failure. `.call` identifies the failing call shape when available. `.cause` carries the original exception when available. |
+
+### Issue codes
+
+| Code | Meaning |
+| --- | --- |
+| `missing_attribute` | Looking up the member raised `AttributeError`. |
+| `not_callable` | The member exists and calling it was required, but its value is non-callable. |
+| `lookup_error` | Attribute lookup raised another exception. Inspect `.cause` for details. |
+| `incompatible_signature` | The callable's signature rejected the requested positional or keyword arguments. |
+| `signature_unavailable` | The callable exists, but inspecting or binding its signature failed. This fails an explicit `Call` requirement. |
+
+### What validation observes
+
+Attribute checks use ordinary Python lookup. That supports dynamic members and can execute properties, descriptors, and `__getattr__`. Call checks bind the specified arguments against the exposed signature without invoking the callable. An explicit decorator signature takes precedence, and a generic `*args, **kwargs` wrapper exposes the wrapped signature. Use type checking for annotations and tests for behavior such as how `overwrite` handles an existing key.
+
+Reports and `ValidationError` can cross worker-process boundaries. In a pickled copy, `.cause` carries a summary of the original exception's type and message. The original exception is available in the process that ran the check.
+
+## Upgrade from 0.1.x
+
+Version 0.2.0 raises the Python minimum to 3.11. It uses `typing_extensions` for protocol introspection on Python 3.11 and 3.12, and the standard library on Python 3.13 and newer.
+
+The legacy helpers still answer presence-only questions. `has_abc_attrs()` accepts a `collections.abc` class, a corresponding `typing` alias, or the exact name as a string. `has_attrs()` accepts an iterable of attribute names. Named helpers such as `has_mapping_attrs()` use the package's predefined checklists.
 
 ```python
 from collections.abc import Mapping
-from hasattrs import has_mapping_attrs, has_abc_attrs
 
-class MyDict:
-    def __getitem__(self, key): ...
-    def __iter__(self): ...
-    def __len__(self): ...
-    def __contains__(self, value): ...
-    def keys(self): ...
-    def items(self): ...
-    def values(self): ...
-    def get(self, key): ...
-    def __eq__(self, other): ...
-    def __ne__(self, other): ...
+from hasattrs import check, has_abc_attrs, has_attrs, has_hashable_attrs, has_mapping_attrs
 
-# isinstance does not work for custom classes without registration
-isinstance(MyDict(), Mapping)  # False
+assert has_attrs({}, ("get", "items"))
+assert has_abc_attrs({}, Mapping)
+assert has_abc_attrs({}, "Mapping")
+assert has_mapping_attrs({})
 
-# but hasattrs has_mapping_attrs does work
-has_mapping_attrs(MyDict())  # True
-
-# has_abc_attrs also works by passing in collections.abc classes
-has_abc_attrs(MyDict(), Mapping)  # True
+# A list exposes __hash__ with the value None.
+assert has_hashable_attrs([])
+assert not check([], methods=("__hash__",)).ok
 ```
 
-### Checking Different Types
-
-```python
-from hasattrs import (
-    has_sequence_attrs,
-    has_iterable_attrs,
-    has_mutable_mapping_attrs,
-)
-
-# Check if an object has Sequence attributes
-has_sequence_attrs([1, 2, 3])  # True
-has_sequence_attrs({1, 2, 3})  # False
-
-# Check if an object has Iterable attributes
-has_iterable_attrs([1, 2, 3])  # True
-has_iterable_attrs(5)  # False
-
-# Check if an object has MutableMapping attributes
-has_mutable_mapping_attrs({})  # True
-has_mutable_mapping_attrs([])  # False
-```
-
-### Using the Generic Checker
-
-```python
-from collections import abc
-from hasattrs import has_abc_attrs
-
-my_list = [1, 2, 3]
-
-# Check using collections.abc class
-has_abc_attrs(my_list, abc.Sequence)  # True
-
-# Check using typing class
-from typing import Sequence
-has_abc_attrs(my_list, Sequence)  # True
-
-# Check using string name
-has_abc_attrs(my_list, 'Sequence')  # True
-```
-
-## Available Checkers
-
-HasAttrs provides checker functions for all major collections.abc types:
-
-- `has_container_attrs()` - Check for `__contains__`
-- `has_hashable_attrs()` - Check for `__hash__`
-- `has_iterable_attrs()` - Check for `__iter__`
-- `has_iterator_attrs()` - Check for `__iter__`, `__next__`
-- `has_reversible_attrs()` - Check for `__iter__`, `__reversed__`
-- `has_generator_attrs()` - Check for Generator protocol
-- `has_sized_attrs()` - Check for `__len__`
-- `has_callable_attrs()` - Check for `__call__`
-- `has_collection_attrs()` - Check for Collection protocol
-- `has_sequence_attrs()` - Check for Sequence protocol
-- `has_mutable_sequence_attrs()` - Check for MutableSequence protocol
-- `has_set_attrs()` - Check for Set protocol
-- `has_mutable_set_attrs()` - Check for MutableSet protocol
-- `has_mapping_attrs()` - Check for Mapping protocol
-- `has_mutable_mapping_attrs()` - Check for MutableMapping protocol
-- `has_mapping_view_attrs()` - Check for MappingView protocol
-- `has_item_view_attrs()` - Check for ItemsView protocol
-- `has_keys_view_attrs()` - Check for KeysView protocol
-- `has_values_view_attrs()` - Check for ValuesView protocol
-- `has_awaitable_attrs()` - Check for Awaitable protocol
-- `has_coroutine_attrs()` - Check for Coroutine protocol
-- `has_async_iterable_attrs()` - Check for AsyncIterable protocol
-- `has_async_iterator_attrs()` - Check for AsyncIterator protocol
-- `has_async_generator_attrs()` - Check for AsyncGenerator protocol
-
-### Deprecation Warning
-
-Note: `has_byte_string_attrs()` is deprecated as `collections.abc.ByteString` is deprecated in Python 3.9+ and will be removed in Python 3.14.
-
-## Why Use HasAttrs?
-
-1. **Duck Typing Validation**: Verify that objects implement the required protocol without inheritance
-2. **Type Flexibility**: Works with any object, not just registered ABC subclasses
-3. **No Dependencies**: Pure Python with no external dependencies
-4. **Fully Typed**: Complete type hints for better IDE support and type checking
-5. **Lightweight**: Minimal overhead, just attribute checking
+For the deprecated `has_byte_string_attrs()`, `has_sequence_attrs()` uses the same checklist.
 
 ## Development
 
-### For Contributors
-
-We welcome contributions! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for detailed guidelines.
-
-#### Quick Start
-
-```bash
-# Clone the repository
-git clone https://github.com/eddiethedean/hasattrs.git
-cd hasattrs
-
-# Install with development dependencies
-pip install -e ".[dev]"
-
-# Install pre-commit hooks (recommended)
-pre-commit install
-
-# Run tests
-make test
-
-# Run all checks (lint, type check, test)
+```sh
+uv sync --locked
 make check
 ```
 
-#### Pre-commit Hooks
+The CI matrix covers Python 3.11–3.15 on Linux, macOS, and Windows. For contributor and release instructions, see the [contributing guide](https://github.com/eddiethedean/hasattrs/blob/main/CONTRIBUTING.md). For version history, see the [changelog](https://github.com/eddiethedean/hasattrs/blob/main/CHANGELOG.md).
 
-We use pre-commit hooks to ensure code quality. After installing the hooks with `pre-commit install`, they will run automatically on every commit. You can also run them manually:
-
-```bash
-pre-commit run --all-files
-```
-
-The hooks include:
-- **ruff**: Fast Python linter and formatter
-- **black**: Code formatting
-- **isort**: Import sorting
-- **mypy**: Static type checking
-- **trailing-whitespace**: Remove trailing whitespace
-- **end-of-file-fixer**: Ensure files end with a newline
-
-## Contributing
-
-Contributions are welcome! Please:
-
-1. Read our [Contributing Guidelines](CONTRIBUTING.md)
-2. Fork the repository
-3. Create a feature branch (`git checkout -b feature/amazing-feature`)
-4. Make your changes and commit (`git commit -m 'Add amazing feature'`)
-5. Push to your branch (`git push origin feature/amazing-feature`)
-6. Open a Pull Request
-
-Please ensure:
-- All tests pass (`make test`)
-- Code is formatted (`make format`)
-- Linters pass (`make lint`)
-- Type checks pass (`make type`)
-- Test coverage remains at 100%
-
-## Author
-
-**Odos Matthews**
-- Email: odosmatthews@gmail.com
-- GitHub: [@eddiethedean](https://github.com/eddiethedean)
-
-## License
-
-This project is licensed under the MIT License - see the [LICENSE.md](LICENSE.md) file for details.
+Maintained by Odos Matthews and released under the [MIT license](https://github.com/eddiethedean/hasattrs/blob/main/LICENSE.md).

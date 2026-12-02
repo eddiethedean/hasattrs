@@ -5,7 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-02
+
+### Added
+
+- Runtime validation with `check()`, `require()`, reusable `Requirements`, and typed reports that list every required failure.
+- Optional capability groups that report availability independently of required checks.
+- Opt-in call-shape checks with a distinct issue for unavailable signatures.
+- `Requirements.from_protocol()` for declared and inherited protocol members.
+- Reports and validation errors that retain diagnostics across Python worker processes.
+
+### Changed
+
+- Raised the Python minimum to 3.11 and expanded CI through Python 3.15.
+- Adopted a locked uv development environment, Ruff linting and formatting, and strict mypy.
+- Centralized version and build metadata and added clean installation checks for the wheel and source distribution.
+- Version tag pushes publish verified distributions through PyPI Trusted Publishing.
+- Guarded deprecated `ByteString` aliases while preserving the legacy presence checks and string lookup.
+
+## [0.1.0] - 2025-10-19
 
 ### Added
 - Modern project infrastructure with `pyproject.toml` (PEP 621 compliant)
@@ -21,8 +39,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Removed `setup.py` in favor of modern `pyproject.toml` only approach
 - All tool configurations now centralized in `pyproject.toml`
-
-## [0.1.0] - 2024-01-XX
 
 ## Summary of Improvements
 
@@ -51,7 +67,7 @@ This release represents a major improvement to the hasattrs package with bug fix
 ### 4. Added ByteString Deprecation Warning
 - **File Changed**: `hasattrs/checks.py`
 - **Impact**: Users are warned when using deprecated functionality
-- **Details**: `has_byte_string_attrs()` now emits a `DeprecationWarning` because `collections.abc.ByteString` is deprecated in Python 3.9+ and will be removed in Python 3.14
+- **Details**: `has_byte_string_attrs()` now emits a `DeprecationWarning`. Python currently schedules removal of `collections.abc.ByteString` for 3.17.
 
 ---
 
@@ -215,4 +231,3 @@ If you're using Python 3.6 or 3.7, you'll need to upgrade Python to 3.8 or later
 ## Acknowledgments
 
 All improvements maintain backward compatibility while modernizing the package for current Python best practices.
-
