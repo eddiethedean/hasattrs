@@ -31,9 +31,9 @@ Update the version in `hasattrs/_version.py` and record release notes in `CHANGE
 
 ```sh
 make build
-make verify-dist
+HASATTRS_RELEASE_TAG=v0.2.0 make verify-dist
 ```
 
-Run **Tests** with **build-release** selected to run lint, the Python test matrix, and installation checks and collect the verified distributions in GitHub Actions.
+Run **Tests** with **build-release** selected on the commit you intend to tag. This runs lint, the Python test matrix, and installation checks, then stores the verified distributions in GitHub Actions.
 
 Run **Publish to TestPyPI** manually to rehearse on TestPyPI. When ready to publish to PyPI, push a tag matching `v*.*.*`, such as `v0.2.0`, on a commit containing `.github/workflows/release.yml`. The tag must match the package version. The workflow publishes through the `pypi` GitHub environment and its Trusted Publisher after tests, lint, and distribution checks pass.

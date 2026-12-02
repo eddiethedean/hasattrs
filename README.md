@@ -7,17 +7,17 @@
 
 **Validate plugins and adapters when your application loads them.** Define the attributes and calls your application depends on, then get a report that pinpoints missing members, incompatible signatures, and unavailable optional features.
 
+Version 0.2.0 adds reusable runtime contracts, including call-shape checks and requirements derived from `typing.Protocol`.
+
 [Quickstart](#quickstart) · [Plugin example](#validate-a-storage-plugin) · [Protocols](#reuse-a-typing-protocol) · [API reference](#api-reference) · [Migration](#upgrade-from-01x)
 
 ## Install
 
-These examples use the 0.2 API and require Python 3.11 or newer.
+Install from PyPI with Python 3.11 or newer.
 
 ```sh
-python -m pip install "hasattrs>=0.2.0"
+python -m pip install hasattrs
 ```
-
-To try the examples from a repository checkout, run `python -m pip install -e .` in the repository root.
 
 ## Quickstart
 
@@ -171,7 +171,7 @@ Reports and `ValidationError` can cross worker-process boundaries. In a pickled 
 
 ## Upgrade from 0.1.x
 
-The 0.2 API requires Python 3.11+. It uses `typing_extensions` for protocol introspection on Python 3.11 and 3.12, and the standard library on Python 3.13 and newer.
+Version 0.2.0 raises the Python minimum to 3.11. It uses `typing_extensions` for protocol introspection on Python 3.11 and 3.12, and the standard library on Python 3.13 and newer.
 
 The legacy helpers still answer presence-only questions. `has_abc_attrs()` accepts a `collections.abc` class, a corresponding `typing` alias, or the exact name as a string. `has_attrs()` accepts an iterable of attribute names. Named helpers such as `has_mapping_attrs()` use the package's predefined checklists.
 

@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.2.0]
+## [0.2.0] - 2026-12-02
 
 ### Added
 
@@ -13,12 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Optional capability groups that report availability independently of required checks.
 - Opt-in call-shape checks with a distinct issue for unavailable signatures.
 - `Requirements.from_protocol()` for declared and inherited protocol members.
+- Reports and validation errors that retain diagnostics across Python worker processes.
 
 ### Changed
 
 - Raised the Python minimum to 3.11 and expanded CI through Python 3.15.
 - Adopted a locked uv development environment, Ruff linting and formatting, and strict mypy.
 - Centralized version and build metadata and added clean installation checks for the wheel and source distribution.
+- Version tag pushes publish verified distributions through PyPI Trusted Publishing.
 - Guarded deprecated `ByteString` aliases while preserving the legacy presence checks and string lookup.
 
 ## [0.1.0] - 2025-10-19
