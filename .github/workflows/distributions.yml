@@ -1,0 +1,43 @@
+name: Distributions
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  workflow_call:
+    inputs:
+      release-tag:
+        type: string
+      upload:
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and verify distributions
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.11"
+          python-version: "3.11"
+          enable-cache: true
+      - name: Build the wheel and source distribution
+        run: make build
+      - name: Smoke-test both distributions
+        env:
+          HASATTRS_RELEASE_TAG: ${{ inputs.release-tag }}
+        run: make verify-dist
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        if: inputs.upload
+        with:
+          name: python-package-distributions
+          path: dist/
+          if-no-files-found: error

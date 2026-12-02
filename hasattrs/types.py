@@ -5,10 +5,9 @@ from collections.abc and typing modules to their corresponding attribute sets.
 """
 
 import typing
+import warnings
 from collections import abc
 from enum import Enum
-from typing import Any, Dict
-from typing import Set as TypingSet
 
 from hasattrs.attributes import (
     ASYNC_GENERATOR,
@@ -38,6 +37,11 @@ from hasattrs.attributes import (
     VALUES_VIEW,
 )
 
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore", DeprecationWarning)
+    _abc_byte_string = getattr(abc, "ByteString", None)
+    _typing_byte_string = getattr(typing, "ByteString", None)
+
 
 class ABC(Enum):
     """Enum of collections.abc abstract base classes."""
@@ -53,7 +57,8 @@ class ABC(Enum):
     Collection = abc.Collection
     Sequence = abc.Sequence
     MutableSequence = abc.MutableSequence
-    ByteString = abc.ByteString
+    if _abc_byte_string is not None:
+        ByteString = _abc_byte_string
     Set = abc.Set
     MutableSet = abc.MutableSet
     Mapping = abc.Mapping
@@ -83,8 +88,9 @@ class Typing(Enum):
     Collection = typing.Collection
     Sequence = typing.Sequence
     MutableSequence = typing.MutableSequence
-    ByteString = typing.ByteString
-    Set = typing.Set
+    if _typing_byte_string is not None:
+        ByteString = _typing_byte_string
+    Set = typing.Set  # noqa: UP006 - preserve the legacy alias as a lookup key
     MutableSet = typing.MutableSet
     Mapping = typing.Mapping
     MutableMapping = typing.MutableMapping
@@ -99,80 +105,37 @@ class Typing(Enum):
     AsyncGenerator = typing.AsyncGenerator
 
 
-abc_attrs: Dict[Any, TypingSet[str]] = {
-    abc.Container: CONTAINER,
-    typing.Container: CONTAINER,
+_attrs_by_name = {
     "Container": CONTAINER,
-    abc.Hashable: HASHABLE,
-    typing.Hashable: HASHABLE,
     "Hashable": HASHABLE,
-    abc.Iterable: ITERABLE,
-    typing.Iterable: ITERABLE,
     "Iterable": ITERABLE,
-    abc.Iterator: ITERATOR,
-    typing.Iterator: ITERATOR,
     "Iterator": ITERATOR,
-    abc.Reversible: REVERSIBLE,
-    typing.Reversible: REVERSIBLE,
     "Reversible": REVERSIBLE,
-    abc.Generator: GENERATOR,
-    typing.Generator: GENERATOR,
     "Generator": GENERATOR,
-    abc.Sized: SIZED,
-    typing.Sized: SIZED,
     "Sized": SIZED,
-    abc.Callable: CALLABLE,
-    typing.Callable: CALLABLE,
     "Callable": CALLABLE,
-    abc.Collection: COLLECTION,
-    typing.Collection: COLLECTION,
     "Collection": COLLECTION,
-    abc.Sequence: SEQUENCE,
-    typing.Sequence: SEQUENCE,
     "Sequence": SEQUENCE,
-    abc.MutableSequence: MUTABLE_SEQUENCE,
-    typing.MutableSequence: MUTABLE_SEQUENCE,
     "MutableSequence": MUTABLE_SEQUENCE,
-    abc.ByteString: BYTE_STRING,
-    typing.ByteString: BYTE_STRING,
     "ByteString": BYTE_STRING,
-    abc.Set: SET,
-    typing.Set: SET,
     "Set": SET,
-    abc.MutableSet: MUTABLE_SET,
-    typing.MutableSet: MUTABLE_SET,
     "MutableSet": MUTABLE_SET,
-    abc.Mapping: MAPPING,
-    typing.Mapping: MAPPING,
     "Mapping": MAPPING,
-    abc.MutableMapping: MUTABLE_MAPPING,
-    typing.MutableMapping: MUTABLE_MAPPING,
     "MutableMapping": MUTABLE_MAPPING,
-    abc.MappingView: MAPPING_VIEW,
-    typing.MappingView: MAPPING_VIEW,
     "MappingView": MAPPING_VIEW,
-    abc.ItemsView: ITEMS_VIEW,
-    typing.ItemsView: ITEMS_VIEW,
     "ItemsView": ITEMS_VIEW,
-    abc.KeysView: KEYS_VIEW,
-    typing.KeysView: KEYS_VIEW,
     "KeysView": KEYS_VIEW,
-    abc.ValuesView: VALUES_VIEW,
-    typing.ValuesView: VALUES_VIEW,
     "ValuesView": VALUES_VIEW,
-    abc.Awaitable: AWAITABLE,
-    typing.Awaitable: AWAITABLE,
     "Awaitable": AWAITABLE,
-    abc.Coroutine: COROUTINE,
-    typing.Coroutine: COROUTINE,
     "Coroutine": COROUTINE,
-    abc.AsyncIterable: ASYNC_ITERABLE,
-    typing.AsyncIterable: ASYNC_ITERABLE,
     "AsyncIterable": ASYNC_ITERABLE,
-    abc.AsyncIterator: ASYNC_ITERATOR,
-    typing.AsyncIterator: ASYNC_ITERATOR,
     "AsyncIterator": ASYNC_ITERATOR,
-    abc.AsyncGenerator: ASYNC_GENERATOR,
-    typing.AsyncGenerator: ASYNC_GENERATOR,
     "AsyncGenerator": ASYNC_GENERATOR,
 }
+
+abc_attrs: dict[object, set[str]] = {}
+for _name, _attrs in _attrs_by_name.items():
+    for _enum in (ABC, Typing):
+        if _member := _enum.__members__.get(_name):
+            abc_attrs[_member.value] = _attrs
+    abc_attrs[_name] = _attrs

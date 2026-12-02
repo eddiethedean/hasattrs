@@ -1,9 +1,13 @@
 """Tests for attribute checker functions."""
 
-import contextlib
+import asyncio
+import subprocess
+import sys
+import typing
 import warnings
 from collections import abc
-from typing import Mapping as TypingMapping
+
+import pytest
 
 from hasattrs import (
     has_abc_attrs,
@@ -59,13 +63,17 @@ class TestHasAbcAttrs:
         assert has_abc_attrs({}, abc.Mapping)
 
     def test_with_typing_class(self):
-        assert has_abc_attrs({}, TypingMapping)
+        assert has_abc_attrs({}, typing.Mapping)
 
     def test_with_string(self):
         assert has_abc_attrs({}, "Mapping")
 
     def test_fails_correctly(self):
         assert not has_abc_attrs([], abc.Mapping)
+
+    def test_unknown_name_still_raises_key_error(self):
+        with pytest.raises(KeyError, match="UnknownABC"):
+            has_abc_attrs({}, "UnknownABC")
 
 
 class TestContainerAttrs:
@@ -135,8 +143,7 @@ class TestReversibleAttrs:
         assert has_reversible_attrs([1, 2, 3])
 
     def test_tuple(self):
-        # In Python 3.8, tuples don't have __reversed__ method
-        # They use the default reversed() which doesn't require the method
+        # reversed() can iterate a tuple by indexing it.
         assert not has_reversible_attrs((1, 2, 3))
 
     def test_dict(self):
@@ -225,11 +232,10 @@ class TestSequenceAttrs:
         assert has_sequence_attrs([1, 2, 3])
 
     def test_tuple(self):
-        # Tuples don't have __reversed__ in Python 3.8
+        # The legacy checklist explicitly requires __reversed__.
         assert not has_sequence_attrs((1, 2, 3))
 
     def test_str(self):
-        # Strings don't have __reversed__ in Python 3.8
         assert not has_sequence_attrs("hello")
 
     def test_dict(self):
@@ -255,7 +261,7 @@ class TestByteStringAttrs:
     def test_bytes(self):
         with warnings.catch_warnings(record=True) as w:
             warnings.simplefilter("always")
-            # bytes don't have __reversed__ in Python 3.8, so they don't pass Sequence check
+            # The ByteString checklist also requires __reversed__.
             result = has_byte_string_attrs(b"hello")
             assert len(w) == 1
             assert issubclass(w[0].category, DeprecationWarning)
@@ -268,6 +274,52 @@ class TestByteStringAttrs:
             has_byte_string_attrs(bytearray(b"hello"))
             assert len(w) == 1
             assert issubclass(w[0].category, DeprecationWarning)
+
+    @pytest.mark.parametrize("hide_aliases", [False, True])
+    def test_import_and_string_lookup_with_deprecations_as_errors(self, hide_aliases):
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-W",
+                "error::DeprecationWarning",
+                "-c",
+                """
+import sys
+from collections import abc
+import typing
+
+def hide_bytestring(module):
+    original_lookup = vars(module).get("__getattr__")
+    vars(module).pop("ByteString", None)
+
+    def lookup(name):
+        if name == "ByteString" or original_lookup is None:
+            raise AttributeError(name)
+        return original_lookup(name)
+
+    module.__getattr__ = lookup
+
+hide_aliases = sys.argv[1] == "True"
+if hide_aliases:
+    hide_bytestring(abc)
+    hide_bytestring(typing)
+
+from hasattrs import has_abc_attrs, has_mapping_attrs
+from hasattrs.types import ABC, Typing
+
+if hide_aliases:
+    assert "ByteString" not in ABC.__members__
+    assert "ByteString" not in Typing.__members__
+assert has_abc_attrs([], "ByteString")
+assert has_mapping_attrs({})
+""",
+                str(hide_aliases),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, result.stderr
 
 
 class TestSetAttrs:
@@ -385,9 +437,7 @@ class TestValuesViewAttrs:
     """Test has_values_view_attrs function."""
 
     def test_dict_values(self):
-        # dict_values don't have __contains__ in any Python version (as of 3.12)
-        # ValuesView requires __len__, __iter__, and __contains__,
-        # but dict_values only has __len__ and __iter__
+        # The legacy checklist explicitly requires __contains__.
         assert not has_values_view_attrs({}.values())
 
     def test_list(self):
@@ -466,9 +516,7 @@ class TestAsyncGeneratorAttrs:
         try:
             assert has_async_generator_attrs(agen)
         finally:
-            # Clean up async generator
-            with contextlib.suppress(Exception):
-                agen.aclose()
+            asyncio.run(agen.aclose())
 
     def test_list(self):
         assert not has_async_generator_attrs([])

@@ -2,20 +2,10 @@
 
 This module provides functions to check if objects have the required attributes
 for various abstract base classes from collections.abc and typing.
-
-Example:
-    >>> from hasattrs import has_mapping_attrs
-    >>> class MyDict:
-    ...     def __getitem__(self, key): pass
-    ...     def __iter__(self): pass
-    ...     def __len__(self): pass
-    ...     # ... other Mapping methods
-    >>> has_mapping_attrs(MyDict())
-    True
 """
 
 import warnings
-from typing import Any, Iterable
+from collections.abc import Iterable
 
 from hasattrs.attributes import (
     ASYNC_GENERATOR,
@@ -47,7 +37,7 @@ from hasattrs.attributes import (
 from hasattrs.types import abc_attrs
 
 
-def has_attrs(obj: Any, attrs: Iterable[str]) -> bool:
+def has_attrs(obj: object, attrs: Iterable[str]) -> bool:
     """Check if an object has all specified attributes.
 
     Args:
@@ -66,7 +56,7 @@ def has_attrs(obj: Any, attrs: Iterable[str]) -> bool:
     return all(hasattr(obj, a) for a in attrs)
 
 
-def has_abc_attrs(obj: Any, abc: Any) -> bool:
+def has_abc_attrs(obj: object, abc: object) -> bool:
     """Check if an object has all attributes for a collections.abc type.
 
     Args:
@@ -79,6 +69,9 @@ def has_abc_attrs(obj: Any, abc: Any) -> bool:
     Returns:
         True if the object has all required attributes, False otherwise.
 
+    Raises:
+        KeyError: If the requested abstract base class or name is unknown.
+
     Example:
         >>> from collections.abc import Mapping
         >>> has_abc_attrs({}, Mapping)
@@ -89,138 +82,136 @@ def has_abc_attrs(obj: Any, abc: Any) -> bool:
     return has_attrs(obj, abc_attrs[abc])
 
 
-def has_container_attrs(obj: Any) -> bool:
+def has_container_attrs(obj: object) -> bool:
     """Check if an object has Container attributes (__contains__)."""
     return has_attrs(obj, CONTAINER)
 
 
-def has_hashable_attrs(obj: Any) -> bool:
+def has_hashable_attrs(obj: object) -> bool:
     """Check if an object has Hashable attributes (__hash__)."""
     return has_attrs(obj, HASHABLE)
 
 
-def has_iterable_attrs(obj: Any) -> bool:
+def has_iterable_attrs(obj: object) -> bool:
     """Check if an object has Iterable attributes (__iter__)."""
     return has_attrs(obj, ITERABLE)
 
 
-def has_iterator_attrs(obj: Any) -> bool:
+def has_iterator_attrs(obj: object) -> bool:
     """Check if an object has Iterator attributes (__iter__, __next__)."""
     return has_attrs(obj, ITERATOR)
 
 
-def has_reversible_attrs(obj: Any) -> bool:
+def has_reversible_attrs(obj: object) -> bool:
     """Check if an object has Reversible attributes (__iter__, __reversed__)."""
     return has_attrs(obj, REVERSIBLE)
 
 
-def has_generator_attrs(obj: Any) -> bool:
+def has_generator_attrs(obj: object) -> bool:
     """Check if an object has Generator attributes."""
     return has_attrs(obj, GENERATOR)
 
 
-def has_sized_attrs(obj: Any) -> bool:
+def has_sized_attrs(obj: object) -> bool:
     """Check if an object has Sized attributes (__len__)."""
     return has_attrs(obj, SIZED)
 
 
-def has_callable_attrs(obj: Any) -> bool:
+def has_callable_attrs(obj: object) -> bool:
     """Check if an object has Callable attributes (__call__)."""
     return has_attrs(obj, CALLABLE)
 
 
-def has_collection_attrs(obj: Any) -> bool:
+def has_collection_attrs(obj: object) -> bool:
     """Check if an object has Collection attributes."""
     return has_attrs(obj, COLLECTION)
 
 
-def has_sequence_attrs(obj: Any) -> bool:
+def has_sequence_attrs(obj: object) -> bool:
     """Check if an object has Sequence attributes."""
     return has_attrs(obj, SEQUENCE)
 
 
-def has_mutable_sequence_attrs(obj: Any) -> bool:
+def has_mutable_sequence_attrs(obj: object) -> bool:
     """Check if an object has MutableSequence attributes."""
     return has_attrs(obj, MUTABLE_SEQUENCE)
 
 
-def has_byte_string_attrs(obj: Any) -> bool:
+def has_byte_string_attrs(obj: object) -> bool:
     """Check if an object has ByteString attributes.
 
     .. deprecated:: 0.1.0
-        ByteString is deprecated in Python 3.9+ and will be removed in Python 3.14.
-        Use collections.abc.Sequence with isinstance checks instead.
+        Use ``has_sequence_attrs()`` for the same set of attribute checks.
+        ``collections.abc.ByteString`` is scheduled for removal in Python 3.17.
     """
     warnings.warn(
-        "has_byte_string_attrs is deprecated because collections.abc.ByteString "
-        "is deprecated since Python 3.9 and will be removed in Python 3.14. "
-        "Use has_sequence_attrs or isinstance checks instead.",
+        "has_byte_string_attrs is deprecated. Use has_sequence_attrs for the same checks.",
         DeprecationWarning,
         stacklevel=2,
     )
     return has_attrs(obj, BYTE_STRING)
 
 
-def has_set_attrs(obj: Any) -> bool:
+def has_set_attrs(obj: object) -> bool:
     """Check if an object has Set attributes."""
     return has_attrs(obj, SET)
 
 
-def has_mutable_set_attrs(obj: Any) -> bool:
+def has_mutable_set_attrs(obj: object) -> bool:
     """Check if an object has MutableSet attributes."""
     return has_attrs(obj, MUTABLE_SET)
 
 
-def has_mapping_attrs(obj: Any) -> bool:
+def has_mapping_attrs(obj: object) -> bool:
     """Check if an object has Mapping attributes."""
     return has_attrs(obj, MAPPING)
 
 
-def has_mutable_mapping_attrs(obj: Any) -> bool:
+def has_mutable_mapping_attrs(obj: object) -> bool:
     """Check if an object has MutableMapping attributes."""
     return has_attrs(obj, MUTABLE_MAPPING)
 
 
-def has_mapping_view_attrs(obj: Any) -> bool:
+def has_mapping_view_attrs(obj: object) -> bool:
     """Check if an object has MappingView attributes."""
     return has_attrs(obj, MAPPING_VIEW)
 
 
-def has_item_view_attrs(obj: Any) -> bool:
+def has_item_view_attrs(obj: object) -> bool:
     """Check if an object has ItemsView attributes."""
     return has_attrs(obj, ITEMS_VIEW)
 
 
-def has_keys_view_attrs(obj: Any) -> bool:
+def has_keys_view_attrs(obj: object) -> bool:
     """Check if an object has KeysView attributes."""
     return has_attrs(obj, KEYS_VIEW)
 
 
-def has_values_view_attrs(obj: Any) -> bool:
+def has_values_view_attrs(obj: object) -> bool:
     """Check if an object has ValuesView attributes."""
     return has_attrs(obj, VALUES_VIEW)
 
 
-def has_awaitable_attrs(obj: Any) -> bool:
+def has_awaitable_attrs(obj: object) -> bool:
     """Check if an object has Awaitable attributes (__await__)."""
     return has_attrs(obj, AWAITABLE)
 
 
-def has_coroutine_attrs(obj: Any) -> bool:
+def has_coroutine_attrs(obj: object) -> bool:
     """Check if an object has Coroutine attributes."""
     return has_attrs(obj, COROUTINE)
 
 
-def has_async_iterable_attrs(obj: Any) -> bool:
+def has_async_iterable_attrs(obj: object) -> bool:
     """Check if an object has AsyncIterable attributes (__aiter__)."""
     return has_attrs(obj, ASYNC_ITERABLE)
 
 
-def has_async_iterator_attrs(obj: Any) -> bool:
+def has_async_iterator_attrs(obj: object) -> bool:
     """Check if an object has AsyncIterator attributes."""
     return has_attrs(obj, ASYNC_ITERATOR)
 
 
-def has_async_generator_attrs(obj: Any) -> bool:
+def has_async_generator_attrs(obj: object) -> bool:
     """Check if an object has AsyncGenerator attributes."""
     return has_attrs(obj, ASYNC_GENERATOR)
