@@ -39,7 +39,11 @@ jobs:
         run: uv run --locked pytest --cov-report=xml
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.11' && github.event_name == 'push'
+        if: >-
+          matrix.os == 'ubuntu-latest'
+          && matrix.python-version == '3.11'
+          && github.event_name == 'push'
+          && github.ref_type == 'branch'
         with:
           files: ./coverage.xml
           fail_ci_if_error: false

@@ -36,4 +36,4 @@ make verify-dist
 
 Run **Tests** with **build-release** selected to run lint, the Python test matrix, and installation checks and collect the verified distributions in GitHub Actions.
 
-Use the **Publish to PyPI** workflow's manual run to rehearse on TestPyPI. Publish a GitHub release with a matching version tag, such as `v0.2.0`, to trigger production publishing. The `testpypi` and `pypi` GitHub environments use their respective Trusted Publishers.
+Run **Publish to TestPyPI** manually to rehearse on TestPyPI. When ready to publish to PyPI, push a tag matching `v*.*.*`, such as `v0.2.0`, on a commit containing `.github/workflows/release.yml`. The tag must match the package version. The workflow publishes through the `pypi` GitHub environment and its Trusted Publisher after tests, lint, and distribution checks pass.

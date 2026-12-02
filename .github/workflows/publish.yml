@@ -1,8 +1,6 @@
-name: Publish to PyPI
+name: Publish to TestPyPI
 
 on:
-  release:
-    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -18,14 +16,12 @@ jobs:
   distributions:
     uses: ./.github/workflows/distributions.yml
     with:
-      release-tag: ${{ github.event.release.tag_name || '' }}
       upload: true
 
   publish-to-testpypi:
     name: Publish to TestPyPI
     needs: [tests, lint, distributions]
     runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch'
     environment:
       name: testpypi
       url: https://test.pypi.org/project/hasattrs/
@@ -40,21 +36,3 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@ba38be9e461d3875417946c167d0b5f3d385a247 # v1.14.1
         with:
           repository-url: https://test.pypi.org/legacy/
-
-  publish-to-pypi:
-    name: Publish to PyPI
-    needs: [tests, lint, distributions]
-    runs-on: ubuntu-latest
-    if: github.event_name == 'release'
-    environment:
-      name: pypi
-      url: https://pypi.org/project/hasattrs/
-    permissions:
-      id-token: write
-
-    steps:
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: python-package-distributions
-          path: dist/
-      - uses: pypa/gh-action-pypi-publish@ba38be9e461d3875417946c167d0b5f3d385a247 # v1.14.1
