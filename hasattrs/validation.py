@@ -4,7 +4,7 @@ import sys
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from functools import cache
+from functools import cache, partial
 from inspect import Parameter, Signature, signature
 from types import MappingProxyType
 from typing import Self
@@ -94,6 +94,17 @@ class IssueCode(StrEnum):
     SIGNATURE_UNAVAILABLE = "signature_unavailable"
 
 
+def _exception_text(error: Exception) -> str:
+    try:
+        return str(error)
+    except Exception:
+        return type(error).__qualname__
+
+
+class _SerializedCause(RuntimeError):
+    """Portable description of a plugin exception."""
+
+
 @dataclass(frozen=True, slots=True)
 class Issue:
     """A failed check, with the original exception where available."""
@@ -103,6 +114,13 @@ class Issue:
     message: str
     call: Call | None = None
     cause: Exception | None = None
+
+    def __reduce__(self) -> tuple[object, tuple[object, ...]]:
+        cause = self.cause
+        if cause is not None and not isinstance(cause, _SerializedCause):
+            # Plugin exceptions may contain state that cannot cross a process boundary.
+            cause = _SerializedCause(f"{type(cause).__qualname__}: {_exception_text(cause)}")
+        return type(self), (self.member, self.code, self.message, self.call, cause)
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +145,9 @@ class Report:
     def __post_init__(self) -> None:
         object.__setattr__(self, "capabilities", MappingProxyType(dict(self.capabilities)))
 
+    def __reduce__(self) -> tuple[object, tuple[object, ...]]:
+        return type(self), (self.issues, dict(self.capabilities))
+
     @property
     def ok(self) -> bool:
         """Whether all required checks passed, regardless of optional capabilities."""
@@ -138,8 +159,12 @@ class ValidationError(TypeError):
 
     def __init__(self, report: Report, *, name: str) -> None:
         self.report = report
+        self._name = name
         details = "\n".join(f"- {issue.message}" for issue in report.issues)
         super().__init__(f"{name} failed runtime validation\n{details}")
+
+    def __reduce__(self) -> tuple[object, tuple[object, ...], dict[str, object]]:
+        return partial(type(self), name=self._name), (self.report,), self.__dict__
 
 
 def check(
@@ -233,6 +258,12 @@ def _issues_for(
                 yield from _call_issues(member, value, calls_by_member[member], signatures)
 
 
+def _call_signature(method: Callable[..., object], *, follow_wrapped: bool) -> Signature:
+    if sys.version_info >= (3, 14):
+        return signature(method, follow_wrapped=follow_wrapped, annotation_format=Format.STRING)
+    return signature(method, follow_wrapped=follow_wrapped)
+
+
 def _call_issues(
     member: str,
     method: Callable[..., object],
@@ -241,10 +272,14 @@ def _call_issues(
 ) -> Iterator[Issue]:
     if member not in signatures:
         try:
-            if sys.version_info >= (3, 14):
-                signatures[member] = signature(method, annotation_format=Format.STRING)
-            else:
-                signatures[member] = signature(method)
+            exposed = _call_signature(method, follow_wrapped=False)
+            kinds = tuple(parameter.kind for parameter in exposed.parameters.values())
+            if kinds == (Parameter.VAR_POSITIONAL, Parameter.VAR_KEYWORD) and hasattr(
+                method, "__wrapped__"
+            ):
+                # A forwarding wrapper exposes the signature of the callable it wraps.
+                exposed = _call_signature(method, follow_wrapped=True)
+            signatures[member] = exposed
         except Exception as error:
             signatures[member] = error
 
@@ -258,15 +293,21 @@ def _call_issues(
         )
         return
 
-    # Keywords that share a positional-only name go to **kwargs. Treat them
-    # as already bound here because older Signature.bind versions can reject them.
-    forwarded_keywords = set()
-    if any(parameter.kind is Parameter.VAR_KEYWORD for parameter in actual.parameters.values()):
-        forwarded_keywords = {
-            name
-            for name, parameter in actual.parameters.items()
-            if parameter.kind is Parameter.POSITIONAL_ONLY
-        }
+    try:
+        parameters = actual.parameters
+        # Older Signature.bind versions can reject positional-only names in **kwargs.
+        forwarded_keywords = set()
+        if any(parameter.kind is Parameter.VAR_KEYWORD for parameter in parameters.values()):
+            forwarded_keywords = {
+                name
+                for name, parameter in parameters.items()
+                if parameter.kind is Parameter.POSITIONAL_ONLY
+            }
+    except Exception as error:
+        yield Issue(
+            member, IssueCode.SIGNATURE_UNAVAILABLE, f"Could not inspect {member!r}", cause=error
+        )
+        return
     for call in calls:
         keywords = dict.fromkeys(name for name in call.keywords if name not in forwarded_keywords)
         try:
@@ -278,7 +319,15 @@ def _call_issues(
             yield Issue(
                 member,
                 IssueCode.INCOMPATIBLE_SIGNATURE,
-                f"{member!r} cannot accept {shape} ({error})",
+                f"{member!r} cannot accept {shape} ({_exception_text(error)})",
+                call=call,
+                cause=error,
+            )
+        except Exception as error:
+            yield Issue(
+                member,
+                IssueCode.SIGNATURE_UNAVAILABLE,
+                f"Could not bind the signature of {member!r}",
                 call=call,
                 cause=error,
             )

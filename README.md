@@ -1,27 +1,78 @@
 # hasattrs
 
-[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
-[![Tests](https://github.com/eddiethedean/hasattrs/actions/workflows/tests.yml/badge.svg)](https://github.com/eddiethedean/hasattrs/actions/workflows/tests.yml)
-[![Lint](https://github.com/eddiethedean/hasattrs/actions/workflows/lint.yml/badge.svg)](https://github.com/eddiethedean/hasattrs/actions/workflows/lint.yml)
+[![PyPI version](https://img.shields.io/pypi/v/hasattrs)](https://pypi.org/project/hasattrs/)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](https://www.python.org/downloads/)
+[![Tests](https://github.com/eddiethedean/hasattrs/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/eddiethedean/hasattrs/actions/workflows/tests.yml)
+[![MIT license](https://img.shields.io/badge/license-MIT-green)](https://github.com/eddiethedean/hasattrs/blob/main/LICENSE.md)
 
-Validate third-party objects where your application loads them. `hasattrs` reports missing members, methods that cannot be called, and incompatible call signatures. It also checks optional capabilities so the host can choose a fallback.
+**Validate plugins and adapters when your application loads them.** Define the attributes and calls your application depends on, then get a report that pinpoints missing members, incompatible signatures, and unavailable optional features.
+
+[Quickstart](#quickstart) · [Plugin example](#validate-a-storage-plugin) · [Protocols](#reuse-a-typing-protocol) · [API reference](#api-reference) · [Migration](#upgrade-from-01x)
+
+## Install
+
+These examples use the 0.2 API and require Python 3.11 or newer.
 
 ```sh
-pip install hasattrs
+python -m pip install "hasattrs>=0.2.0"
 ```
+
+To try the examples from a repository checkout, run `python -m pip install -e .` in the repository root.
+
+## Quickstart
+
+Your application needs a callable `read` and expects to call `write(key, value, overwrite=True)`. One `check()` reports both problems with this adapter.
+
+```python
+from hasattrs import Call, check
+
+
+class LegacyStorage:
+    read = None
+
+    def write(self, key: str, value: bytes) -> None:
+        pass
+
+
+report = check(
+    LegacyStorage(),
+    methods=("read",),
+    calls=(Call("write", positional=2, keywords=("overwrite",)),),
+)
+assert not report.ok
+
+for issue in report.issues:
+    print(issue.code, issue.member)
+```
+
+```text
+not_callable read
+incompatible_signature write
+```
+
+Use `check()` when you want to inspect or log the report. Use `require()` when a failed required check should stop the plugin from loading. It raises `ValidationError` with a readable message and the complete report on `error.report`.
+
+| What your app needs | What to declare |
+| --- | --- |
+| An attribute is present, even if its value is `None` | `attrs=("name",)` |
+| A member is callable | `methods=("read",)` |
+| A member accepts a specific call | `calls=(Call("write", positional=2, keywords=("overwrite",)),)` |
+| A group of checks can enable an optional feature | `capabilities={"batch": Requirements(methods=("read_many",))}` |
 
 ## Validate a storage plugin
 
-This host requires `read` and calls `write(key, value, ttl=60)`. It enables batch reads when the plugin exposes `read_many`.
+Declare the storage contract once. Validate it when an adapter is loaded, and use the capability report to choose between a batch read and individual reads.
 
 ```python
-from hasattrs import Call, Requirements, ValidationError, check, require
+from hasattrs import Call, Requirements, require
 
 STORAGE = Requirements(
-    methods=("read",),
-    calls=(Call("write", positional=2, keywords=("ttl",)),),
+    calls=(
+        Call("read", positional=1),
+        Call("write", positional=2, keywords=("overwrite",)),
+    ),
 )
-CAPABILITIES = {"batch": Requirements(methods=("read_many",))}
+OPTIONAL = {"batch": Requirements(calls=(Call("read_many", positional=1),))}
 
 
 class MemoryStorage:
@@ -31,91 +82,115 @@ class MemoryStorage:
     def read(self, key: str) -> bytes:
         return self.data[key]
 
-    def write(self, key: str, value: bytes, *, ttl: int | None = None) -> None:
-        self.data[key] = value
+    def write(self, key: str, value: bytes, *, overwrite: bool = False) -> None:
+        if overwrite:
+            self.data[key] = value
+        else:
+            self.data.setdefault(key, value)
 
 
 plugin = MemoryStorage()
-report = require(plugin, STORAGE, capabilities=CAPABILITIES)
-batch_enabled = report.capabilities["batch"].ok  # False, so use individual reads
+report = require(plugin, STORAGE, capabilities=OPTIONAL)
+plugin.write("greeting", b"hello", overwrite=True)
+keys = ("greeting",)
 
-plugin.write("greeting", b"hello", ttl=60)
-assert plugin.read("greeting") == b"hello"
+if report.capabilities["batch"].ok:
+    read_many = getattr(plugin, "read_many")
+    values = read_many(keys)
+else:
+    values = [plugin.read(key) for key in keys]
+
+assert values == [b"hello"]
 ```
 
-A plugin with `read = None` and a `write` method that lacks `ttl` produces both errors together. The exception exposes the same structured report as `check()`.
+Here the required checks pass and `report.capabilities["batch"].ok` is `False`. Its `.issues` explains why the batch path is unavailable. Save the example as `storage.py` to reuse the same contract in a pytest test.
 
 ```python
-class BrokenStorage:
-    read = None
-
-    def write(self, key: str, value: bytes) -> None:
-        pass
+from hasattrs import require
+from storage import STORAGE, MemoryStorage
 
 
-try:
-    require(BrokenStorage(), STORAGE, capabilities=CAPABILITIES)
-except ValidationError as error:
-    for issue in error.report.issues:
-        print(issue.code, issue.member)
+def test_storage_contract() -> None:
+    require(MemoryStorage(), STORAGE)
 ```
-
-```text
-not_callable read
-incompatible_signature write
-```
-
-Plugin authors can run the host's contract in pytest and get the same diagnostics.
-
-```python
-def test_plugin_meets_storage_contract() -> None:
-    assert require(MemoryStorage(), STORAGE).ok
-```
-
-For a one-off check, pass requirements directly, such as `check(plugin, methods=("read", "write"))`.
 
 ## Reuse a typing protocol
 
-`Requirements.from_protocol()` collects declared and inherited member names from an existing `Protocol`. Use `methods` to require callability and `calls` to specify the call shapes your host uses.
+`Requirements.from_protocol()` collects declared and inherited member names from a `typing.Protocol`. Add `methods` or `calls` for the members that must be callable or accept a specific call shape. Both ordinary protocols and protocols decorated with `@runtime_checkable` work here.
 
 ```python
 from typing import Protocol
 
-from hasattrs import Call, Requirements, check
+from hasattrs import Call, IssueCode, Requirements, check
 
 
 class Readable(Protocol):
     def read(self, key: str) -> bytes: ...
 
 
-class Storage(Readable, Protocol):
-    namespace: str
+class NamedStorage(Readable, Protocol):
+    name: str
 
 
-contract = Requirements.from_protocol(Storage, calls=(Call("read", positional=1),))
-report = check(plugin, contract)  # MemoryStorage is missing namespace
+class Snapshot:
+    def read(self, key: str) -> bytes:
+        return b"snapshot"
+
+
+contract = Requirements.from_protocol(NamedStorage, calls=(Call("read", positional=1),))
+(issue,) = check(Snapshot(), contract).issues
+assert (issue.code, issue.member) == (IssueCode.MISSING_ATTRIBUTE, "name")
 ```
 
-## Runtime API
+## API reference
 
 | API | Behavior |
 | --- | --- |
-| `Requirements(attrs=..., methods=..., calls=...)` | Reusable requirements. Attributes may hold any value, including `None`. Method requirements require a callable value. |
-| `Call(name, positional=0, keywords=())` | One expected call shape. A member can have several expected shapes. |
-| `check(obj, requirements=None, *, attrs=..., methods=..., calls=..., capabilities=...)` | Return a `Report` with every required failure and the outcome of each optional group. Keyword requirements extend any supplied `Requirements`. |
-| `require(obj, ...)` | Return the same report when required checks pass, or raise `ValidationError` with the report attached. |
-| `Report` | `.ok` reflects required checks, `.issues` lists their failures, and `.capabilities` maps group names to `CapabilityReport` objects with their own `.ok` and `.issues`. |
-| `Issue` | `.code`, `.member`, and `.message` identify each failure. `.call` and `.cause` provide details when available. |
+| `Requirements(attrs=..., methods=..., calls=...)` | Stores a reusable interface definition. A single name or an iterable of names works for `attrs` and `methods`. |
+| `Call(name, *, positional=0, keywords=())` | Describes one call using its positional argument count and keyword names. Supply multiple `Call` instances to check multiple shapes for a member. |
+| `check(obj, requirements=None, *, attrs=..., methods=..., calls=..., capabilities=...)` | Returns a `Report`. Inline requirements extend any supplied `Requirements`. |
+| `require(obj, ...)` | Returns the report when required checks pass. Otherwise, raises `ValidationError` with all required failures. |
+| `Report` | `.ok` and `.issues` describe the required checks. `.capabilities` maps each optional group to its own `CapabilityReport` with `.ok` and `.issues`. |
+| `Issue` | `.code`, `.member`, and `.message` describe the failure. `.call` identifies the failing call shape when available. `.cause` carries the original exception when available. |
 
-Issue codes are `missing_attribute`, `not_callable`, `lookup_error`, `incompatible_signature`, and `signature_unavailable`. Attribute lookup uses `getattr`, which can run properties and `__getattr__`. An `AttributeError` indicates a missing member. Other lookup exceptions are reported with the original exception in `.cause`.
+### Issue codes
 
-`Call` checks the argument shape recorded by `inspect.signature` without invoking the method. An unavailable signature fails an explicit shape check. Plugin tests still cover argument values, return types, and application behavior such as expiration.
+| Code | Meaning |
+| --- | --- |
+| `missing_attribute` | Looking up the member raised `AttributeError`. |
+| `not_callable` | The member exists and calling it was required, but its value is non-callable. |
+| `lookup_error` | Attribute lookup raised another exception. Inspect `.cause` for details. |
+| `incompatible_signature` | The callable's signature rejected the requested positional or keyword arguments. |
+| `signature_unavailable` | The callable exists, but inspecting or binding its signature failed. This fails an explicit `Call` requirement. |
 
-## Upgrading from 0.1.x
+### What validation observes
 
-- Python 3.11 or newer is required. Python 3.11 and 3.12 use `typing_extensions` for protocol introspection. Python 3.13 and newer use the standard library.
-- `has_attrs(obj, names)`, `has_abc_attrs(obj, abc)`, and named helpers such as `has_mapping_attrs()` still check for attribute presence. For example, `has_hashable_attrs([])` returns `True` because a list exposes `__hash__ = None`. `check([], methods=("__hash__",))` reports that the member must be callable.
-- `has_abc_attrs()` still accepts a `collections.abc` class, the corresponding `typing` alias, or the exact string name, such as `"Mapping"`. The deprecated `has_byte_string_attrs()` uses the same checklist as `has_sequence_attrs()`.
+Attribute checks use ordinary Python lookup. That supports dynamic members and can execute properties, descriptors, and `__getattr__`. Call checks bind the specified arguments against the exposed signature without invoking the callable. An explicit decorator signature takes precedence, and a generic `*args, **kwargs` wrapper exposes the wrapped signature. Use type checking for annotations and tests for behavior such as how `overwrite` handles an existing key.
+
+Reports and `ValidationError` can cross worker-process boundaries. In a pickled copy, `.cause` carries a summary of the original exception's type and message. The original exception is available in the process that ran the check.
+
+## Upgrade from 0.1.x
+
+The 0.2 API requires Python 3.11+. It uses `typing_extensions` for protocol introspection on Python 3.11 and 3.12, and the standard library on Python 3.13 and newer.
+
+The legacy helpers still answer presence-only questions. `has_abc_attrs()` accepts a `collections.abc` class, a corresponding `typing` alias, or the exact name as a string. `has_attrs()` accepts an iterable of attribute names. Named helpers such as `has_mapping_attrs()` use the package's predefined checklists.
+
+```python
+from collections.abc import Mapping
+
+from hasattrs import check, has_abc_attrs, has_attrs, has_hashable_attrs, has_mapping_attrs
+
+assert has_attrs({}, ("get", "items"))
+assert has_abc_attrs({}, Mapping)
+assert has_abc_attrs({}, "Mapping")
+assert has_mapping_attrs({})
+
+# A list exposes __hash__ with the value None.
+assert has_hashable_attrs([])
+assert not check([], methods=("__hash__",)).ok
+```
+
+For the deprecated `has_byte_string_attrs()`, `has_sequence_attrs()` uses the same checklist.
 
 ## Development
 
@@ -124,6 +199,6 @@ uv sync --locked
 make check
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development and release commands and [CHANGELOG.md](CHANGELOG.md) for version history.
+The CI matrix covers Python 3.11–3.15 on Linux, macOS, and Windows. For contributor and release instructions, see the [contributing guide](https://github.com/eddiethedean/hasattrs/blob/main/CONTRIBUTING.md). For version history, see the [changelog](https://github.com/eddiethedean/hasattrs/blob/main/CHANGELOG.md).
 
-Hasattrs is maintained by Odos Matthews and distributed under the [MIT license](LICENSE.md).
+Maintained by Odos Matthews and released under the [MIT license](https://github.com/eddiethedean/hasattrs/blob/main/LICENSE.md).

@@ -1,9 +1,13 @@
 """Exercise the public runtime validation API."""
 
 import inspect
+import pickle
 import sys
 from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import FrozenInstanceError
+from functools import wraps
+from multiprocessing import get_context
 from typing import TYPE_CHECKING, Protocol
 
 import pytest
@@ -150,6 +154,42 @@ def test_bound_call_shapes(positionals: int, keywords: tuple[str, ...], ok: bool
         assert isinstance(issue.cause, TypeError)
 
 
+def test_decorated_methods_use_explicit_outer_parameters() -> None:
+    def accepts_overwrite(self: object, key: str, value: bytes, *, overwrite: bool) -> None:
+        raise AssertionError("validation must not invoke methods")
+
+    def plain(self: object, key: str, value: bytes) -> None:
+        raise AssertionError("validation must not invoke methods")
+
+    class Plugin:
+        @wraps(accepts_overwrite)
+        def narrower(self, key: str, value: bytes) -> None:
+            raise AssertionError("validation must not invoke methods")
+
+        @wraps(plain)
+        def wider(self, key: str, value: bytes, *, overwrite: bool) -> None:
+            raise AssertionError("validation must not invoke methods")
+
+    narrower = Call("narrower", positional=2, keywords="overwrite")
+    wider = Call("wider", positional=2, keywords="overwrite")
+    (issue,) = check(Plugin(), calls=(narrower, wider)).issues
+    assert issue.code is IssueCode.INCOMPATIBLE_SIGNATURE
+    assert issue.call is narrower
+
+
+def test_generic_forwarding_decorator_uses_the_wrapped_signature() -> None:
+    def original(self: object, key: str, *, overwrite: bool) -> None:
+        raise AssertionError("validation must not invoke methods")
+
+    class Plugin:
+        @wraps(original)
+        def write(self, *args: object, **kwargs: object) -> None:
+            raise AssertionError("validation must not invoke methods")
+
+    assert check(Plugin(), calls=(Call("write", positional=1, keywords="overwrite"),)).ok
+    assert not check(Plugin(), calls=(Call("write", positional=1),)).ok
+
+
 def test_multiple_expected_shapes_for_the_same_member() -> None:
     class Plugin:
         def write(self, *args: object, ttl: int = 60) -> None:
@@ -222,6 +262,59 @@ def test_unavailable_signature_distinguishes_introspection_from_callability() ->
     (issue,) = caught.value.report.issues
     assert issue.code is IssueCode.SIGNATURE_UNAVAILABLE
     assert issue.cause is failure
+
+
+def test_optional_signature_binding_error_is_reported() -> None:
+    failure = ValueError("custom signature metadata is incomplete")
+
+    class CustomSignature(inspect.Signature):
+        def bind(self, /, *args: object, **kwargs: object) -> inspect.BoundArguments:
+            raise failure
+
+    class CallableWithSignature:
+        __signature__ = CustomSignature()
+
+        def __call__(self) -> None:
+            raise AssertionError("validation must not invoke methods")
+
+    class Plugin:
+        batch = CallableWithSignature()
+
+    call = Call("batch")
+    report = require(Plugin(), capabilities={"batch": Requirements(calls=(call,))})
+    assert report.ok
+    assert not report.capabilities["batch"].ok
+    (issue,) = report.capabilities["batch"].issues
+    assert issue.code is IssueCode.SIGNATURE_UNAVAILABLE
+    assert issue.cause is failure
+    assert issue.call is call
+
+
+def _validate_in_worker() -> None:
+    class PluginFailure(Exception):
+        pass
+
+    class Plugin:
+        @property
+        def read(self) -> object:
+            raise PluginFailure("adapter unavailable")
+
+    require(Plugin(), methods="read", capabilities={"batch": Requirements(methods="read_many")})
+
+
+def test_worker_validation_error_preserves_the_report() -> None:
+    with (
+        ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")) as executor,
+        pytest.raises(ValidationError, match="Plugin failed runtime validation") as caught,
+    ):
+        executor.submit(_validate_in_worker).result(timeout=20)
+
+    restored = pickle.loads(pickle.dumps(caught.value)).report
+    (issue,) = restored.issues
+    assert issue.code is IssueCode.LOOKUP_ERROR
+    assert str(issue.cause) == "_validate_in_worker.<locals>.PluginFailure: adapter unavailable"
+    (optional_issue,) = restored.capabilities["batch"].issues
+    assert optional_issue.code is IssueCode.MISSING_ATTRIBUTE
 
 
 def test_overlapping_capabilities_reuse_signature_inspection() -> None:
